@@ -167,7 +167,7 @@ private:
   std::shared_ptr<rclcpp::Subscription<std_msgs::msg::Int8MultiArray>> enable_camera_list_sub_; // ロボット姿勢推定に使用するカメラのリストを受け取る
   std::shared_ptr<rclcpp::Publisher<std_msgs::msg::Int8MultiArray>> enable_camera_list_pub_;    // ロボット姿勢推定に使用されているカメラのリストを送信する
   std::vector<int8_t> enable_camera_list_;
-  std::vector<int8_t> enable_camera_list_order_;
+  std::vector<size_t> enable_camera_list_order_;
   bool disable_set_enable_camera_{false};
 };
 

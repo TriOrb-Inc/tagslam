@@ -15,6 +15,7 @@
 
 #include <cstdlib>
 #include <algorithm>
+#include <map>
 #ifdef USE_CV_BRIDGE_HPP
 #include <cv_bridge/cv_bridge.hpp>
 #else
@@ -294,37 +295,52 @@ size_t SyncAndDetect::tagsFromImages(
 
 void SyncAndDetect::loadEnableCameraListOrder(const std::vector<std::pair<std::string, std::string>> & img_topics)
 {
-  const char * omni_config = std::getenv("TAGSLAM_OMNI_CONFIG");
-  const string p = omni_config && *omni_config ? omni_config : "/params/omni_vslam.yaml";
-  YAML::Node config = YAML::LoadFile(p);
-  if (config.IsNull()) {
-    BOMB_OUT("cannot open config file: " << p);
-    disable_set_enable_camera_ = true;
+  const char * sensor_config = std::getenv("TAGSLAM_SENSOR_CONFIG");
+  const string path = sensor_config && *sensor_config ?
+    sensor_config : "/triorb/v2/params/triorb-sensors-v2.yaml";
+  const YAML::Node config = YAML::LoadFile(path);
+  const auto cameras = config["cameras"];
+  if (config["schema_version"].as<int>(0) != 2 || !cameras.IsSequence()) {
+    BOMB_OUT("expected schema_version 2 and a cameras list in " << path);
   }
-  std::vector<std::string> cam_names;
-  for (const auto camera : config["Camera"]["cameras"]) {
-    // const std::string name = "/" + camera["topic"].as<std::string>();
-    const std::string name = camera["topic"].as<std::string>();
-    cam_names.push_back(name);
-  }
-
-  if(cam_names.size() != img_topics.size()){
-    BOMB_OUT("number of cameras in omni_vslam.yaml does not match number of cameras in sync_and_detect config!");
-    disable_set_enable_camera_ = true;
-  }
-  for(const auto & tp : img_topics) {
-    enable_camera_list_.push_back(1); // デフォルトでは全てのカメラを有効にする
-    for(int i = 0; i < cam_names.size(); i++){
-      if(tp.first == cam_names[i]){
-        enable_camera_list_order_.push_back(i);
-        break;
-      }
+  std::map<string, string> topics_by_role;
+  for (const auto camera : cameras) {
+    const auto role = camera["role"].as<string>();
+    if (!topics_by_role.emplace(role, camera["source_topic"].as<string>()).second) {
+      BOMB_OUT("duplicate camera role " << role << " in " << path);
     }
   }
-  if(enable_camera_list_order_.size() != img_topics.size()){
-    BOMB_OUT("number of cameras in omni_vslam.yaml does not match number of cameras in sync_and_detect config!");
-    disable_set_enable_camera_ = true;
+  // Keep the ROS camera enable array in Left, Front, Right, Rear order.
+  std::vector<string> cam_topics;
+  for (const auto * role : {"left", "front", "right", "rear"}) {
+    const auto topic = topics_by_role.find(role);
+    if (topic != topics_by_role.end()) {
+      cam_topics.push_back(topic->second);
+    }
   }
+  if (cam_topics.size() != cameras.size()) {
+    BOMB_OUT("unsupported camera role in " << path);
+  }
+
+  if (cam_topics.size() != img_topics.size()) {
+    BOMB_OUT("camera count in " << path << " does not match cameras.yaml");
+  }
+  for (const auto & topic : cam_topics) {
+    const auto camera = std::find_if(img_topics.begin(), img_topics.end(), [&topic](const auto & img) {
+      return img.first == topic;
+    });
+    if (camera == img_topics.end()) {
+      BOMB_OUT("camera topic " << topic << " from " << path << " is missing in cameras.yaml");
+    }
+    const auto index = static_cast<size_t>(camera - img_topics.begin());
+    if (std::find(enable_camera_list_order_.begin(), enable_camera_list_order_.end(), index) !=
+      enable_camera_list_order_.end())
+    {
+      BOMB_OUT("duplicate camera topic " << topic << " in " << path);
+    }
+    enable_camera_list_order_.push_back(index);
+  }
+  enable_camera_list_.assign(img_topics.size(), 1);
 }
 
 }  // namespace tagslam
