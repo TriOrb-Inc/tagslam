@@ -101,5 +101,6 @@ ros2 bag play --clock-topics-all my_bag/
 This software and any future contributions to it are licensed under
 the [Apache License 2.0](LICENSE).
 
-TriOrb camera selection reads the calibration file specified by `TAGSLAM_OMNI_CONFIG`.
-When unset, the legacy `/params/omni_vslam.yaml` path is used.
+TriOrb camera selection reads the machine sensor file specified by `TAGSLAM_SENSOR_CONFIG`.
+The default path is `/triorb/v2/params/triorb-sensors-v2.yaml`.
+The camera enable array follows Left, Front, Right, Rear order.
