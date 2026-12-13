@@ -474,6 +474,8 @@ PoseNoise GTSAMOptimizer::getMarginal(const ValueKey k)
   try {
     const PoseNoise::Matrix6d mat = isam2_->marginalCovariance(k);
     return (PoseNoise(mat));
+  } catch (const gtsam::IndeterminantLinearSystemException & e) {
+    throw OptimizerException(e.what());
   } catch (const gtsam::ValuesKeyDoesNotExist & e) {
     throw(OptimizerException(e.what()));
   }

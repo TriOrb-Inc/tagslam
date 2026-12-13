@@ -23,12 +23,14 @@
 #include <tf2/transform_datatypes.h>
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <geometry_msgs/msg/point.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <iomanip>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialization.hpp>
 #include <rclcpp/serialized_message.hpp>
@@ -48,6 +50,8 @@
 #include <tagslam/yaml.hpp>
 #include <tagslam/yaml_utils.hpp>
 #include <unordered_set>
+
+#include "ros_pose_covariance.hpp"
 
 const int QSZ = 1000;
 
@@ -713,16 +717,16 @@ void TagSLAM::syncCallback(
 
 static Odometry make_odom(
   const rclcpp::Time & t, const std::string & fixed_frame,
-  const std::string & child_frame, const PoseWithNoise & pwn)
+  const std::string & child_frame, const Transform & pose,
+  const std::optional<PoseNoise::Matrix6d> & marginal)
 {
   Odometry odom;
   odom.header.stamp = t;
   odom.header.frame_id = fixed_frame;
   odom.child_frame_id = child_frame;
-  poseEigenToMsg(pwn.getPose(), odom.pose.pose);
-  memcpy(
-    &odom.pose.covariance[0], &pwn.getNoise().getCovarianceMatrix()(0),
-    sizeof(odom.pose.covariance));
+  poseEigenToMsg(pose, odom.pose.pose);
+  const auto covariance = ros_pose_covariance(pose.rotation(), marginal);
+  std::copy_n(covariance.data(), odom.pose.covariance.size(), odom.pose.covariance.begin());
   return (odom);
 }
 
@@ -730,34 +734,36 @@ void TagSLAM::publishBodyOdom(const uint64_t t)
 {
   for (size_t body_idx = 0; body_idx < nonstaticBodies_.size(); body_idx++) {
     const auto body = nonstaticBodies_[body_idx];
-    PoseWithNoise pwn;
-    if (body->publishCovariance()) {
-      pwn = graph_utils::get_optimized_pose_with_noise(
-        *graph_, t, Graph::body_name(body->getName()));
-    } else {
-      Transform pose;
-      const bool isValid =
-        graph_utils::get_optimized_pose(*graph_, t, *body, &pose);
-      pwn = PoseWithNoise(pose, PoseNoise(), isValid);
+    const auto pose_vertex = graph_->findBodyPose(t, body->getName());
+    if (!Graph::is_valid(pose_vertex) || !graph_->isOptimized(pose_vertex)) {
+      continue;
     }
-    if (pwn.isValid()) {
-      auto msg =
-        make_odom(rosTime(t), fixedFrame_, body->getOdomFrameId(), pwn);
-      if (writeToBag_) {
-        outputBag_->write<Odometry>(
-          msg, "/tagslam/odom/body_" + body->getName(), rosTime(t));
-      } else {
-        odomPub_[body_idx]->publish(msg);
-        PoseStamped pose_msg;
-        pose_msg.header.stamp = rosTime(t);
-        pose_msg.header.frame_id = body->getOdomFrameId();
-        pose_msg.pose = msg.pose.pose;
-
-        trajectory_[body_idx].header.stamp = rosTime(t);
-        trajectory_[body_idx].header.frame_id = fixedFrame_;
-        trajectory_[body_idx].poses.push_back(pose_msg);
-        pathPub_[body_idx]->publish(trajectory_[body_idx]);
+    const Transform pose = graph_->getOptimizedPose(pose_vertex);
+    std::optional<PoseNoise::Matrix6d> marginal;
+    if (body->publishCovariance()) {
+      try {
+        marginal = graph_->getPoseNoise(pose_vertex).getCovarianceMatrix();
+      } catch (const OptimizerException & error) {
+        RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 5000, "Pose covariance unavailable for %s: %s",
+          body->getName().c_str(), error.what());
       }
+    }
+    auto msg = make_odom(rosTime(t), fixedFrame_, body->getOdomFrameId(), pose, marginal);
+    if (writeToBag_) {
+      outputBag_->write<Odometry>(
+        msg, "/tagslam/odom/body_" + body->getName(), rosTime(t));
+    } else {
+      odomPub_[body_idx]->publish(msg);
+      PoseStamped pose_msg;
+      pose_msg.header.stamp = rosTime(t);
+      pose_msg.header.frame_id = body->getOdomFrameId();
+      pose_msg.pose = msg.pose.pose;
+
+      trajectory_[body_idx].header.stamp = rosTime(t);
+      trajectory_[body_idx].header.frame_id = fixedFrame_;
+      trajectory_[body_idx].poses.push_back(pose_msg);
+      pathPub_[body_idx]->publish(trajectory_[body_idx]);
     }
   }
 }
