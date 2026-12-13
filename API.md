@@ -25,13 +25,16 @@ ros2 topic echo /odom/base_synced
 ```
 
 ### 最適化後ボディオドメトリ
-- Topic：/tagslam/odom/body_<body>
+- Topic：`odom/body_<body>`（例：名前空間なしの `/odom/body_t_rig`）
 - Node：(prefix)_tagslam
 - Type： nav_msgs/msg/Odometry
-- Note：グラフ最適化後の Pose。`publishAck` 有効時はフレーム毎に更新
+- Note：グラフ最適化後の姿勢を配信します。地図固定中も、姿勢が得られたフレームを配信します。
+  - `pose.covariance` は `header.frame_id` の座標系で、ROS の成分順 `x, y, z, rotX, rotY, rotZ` の行優先 6×6 配列です。
+  - ボディ設定の `publish_covariance` が有効なら、GTSAM が推定した共分散を変換して使います。
+  - 共分散の推定を無効にした場合や有効な値が得られない場合も、姿勢と同時に暫定共分散を配信します。標準偏差は x・y 各 0.5 m、yaw 30° とし、z・roll・pitch の分散には `1e6` を入れます。
 - Usage：
 ```
-ros2 topic echo /tagslam/odom/body_robot
+ros2 topic echo /odom/body_t_rig
 ```
 
 ### 最適化後経路
